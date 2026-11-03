@@ -8,11 +8,14 @@ import { writeJsonAtomic } from "./fs-util.js";
 import { log, logError } from "./log.js";
 import { getProject } from "./config.js";
 import { sendToChannel } from "./handlers/message.js";
+import { updateTopicSession } from "./session-state.js";
 import type { ProcessManager } from "./processes.js";
 
 /**
  * Inbound webhook: POST http://127.0.0.1:8800/webhook with header
- * `x-teleclaude-webhook-token: <per-project token>` and body {"message": "…"}.
+ * `x-teleclaude-webhook-token: <per-project token>` and body
+ * {"message": "…", "fresh"?: true}. `fresh` starts a new session first, the
+ * same way a `--new` scheduled run does (and kills a running one).
  * The message takes the SAME sendToChannel path a scheduled run takes, so
  * spawn/resume, readiness waiting, blocked-channel handling and stall alerts
  * all apply. Auth happens on the header, BEFORE the body is read — the same
@@ -199,7 +202,7 @@ export class RateLimiter {
   }
 }
 
-export function parseWebhookBody(raw: string): { ok: true; message: string } | { ok: false; error: string } {
+export function parseWebhookBody(raw: string): { ok: true; message: string; fresh: boolean } | { ok: false; error: string } {
   let body: unknown;
   try {
     body = JSON.parse(raw);
@@ -214,7 +217,8 @@ export function parseWebhookBody(raw: string): { ok: true; message: string } | {
   const message = sanitizeWebhookMessage(rawMessage).trim();
   if (!message) return { ok: false, error: 'body must be JSON {"message": "..."}' };
   if (message.length > MAX_MESSAGE_CHARS) return { ok: false, error: `message too long (max ${MAX_MESSAGE_CHARS} chars)` };
-  return { ok: true, message };
+  const fresh = (body as { fresh?: unknown })?.fresh === true;
+  return { ok: true, message, fresh };
 }
 
 /** Per-token delivery budget. */
@@ -292,6 +296,10 @@ export async function handleWebhookRequest(
   // reports failures into the topic itself, so the webhook caller isn't left
   // holding a socket open for a spawn that can take a minute.
   void (async () => {
+    if (parsed.fresh) {
+      updateTopicSession(hook.chatId, hook.topicId, { sessionId: "", projectPath: project.path, sessionCwd: undefined });
+      if (pm.isRunning(hook.chatId, hook.topicId)) pm.kill(hook.chatId, hook.topicId);
+    }
     await bot.api.sendMessage(hook.chatId, `🪝 ${parsed.message}`, {
       message_thread_id: hook.topicId,
       disable_notification: true,

@@ -294,7 +294,7 @@ diacritics stripped, `-` → `_`), and routing accepts either spelling.
 | `/pin` | Toggle the pinned session-name message (default on; the bot needs the "Pin messages" admin right) |
 | `/live [full\|summary\|off]` | How much live tool/agent activity a turn shows while it runs |
 | `/digest [HH:MM]` | Preset recurring briefings (morning / end-of-day / weekly) |
-| `/webhook [new\|off]` | Local inbound webhook that routes a POSTed message into this topic |
+| `/webhook [new\|off]` | Local inbound webhook that routes a POSTed message into this topic (`{"message": "…", "fresh": true}` starts a new session first) |
 | `/at <when> <message>` | Schedule a one-off run in this topic |
 | `/every <spec> <message>` | Schedule a recurring run in this topic |
 | `/schedules` | List this topic's schedules |

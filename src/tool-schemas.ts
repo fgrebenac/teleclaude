@@ -48,6 +48,14 @@ export const sendPageShape = {
   filename: z.string().min(1).max(80).optional().describe("Optional filename stem override (slugged; '.html' appended automatically)"),
 };
 
+export const sendButtonsShape = {
+  text: z.string().min(1).max(3000).describe("Message shown above the buttons (markdown)"),
+  buttons: z.array(z.object({
+    label: z.string().min(1).max(40).describe("Button label, e.g. \"✅ Approve\""),
+    send: z.string().min(1).describe("Text delivered into this topic as a user message when tapped — a short, self-contained command (max 61 bytes), e.g. \"approve PR #12\""),
+  })).min(1).max(6).describe("1–6 buttons, laid out two per row"),
+};
+
 // --- screenshot / browse ---
 
 export const screenshotShape = {

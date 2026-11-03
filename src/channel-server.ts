@@ -18,8 +18,9 @@ import { resolveWithinRoot } from "./path-containment.js";
 import { postAuthDecision, readyAuthDecision } from "./http-auth.js";
 import { DeliveryDedupe } from "./delivery-dedupe.js";
 import {
-  androidShape, askUserShape, browseShape, iosShape, replyShape, screenshotShape, sendFileShape, sendPageShape,
+  androidShape, askUserShape, browseShape, iosShape, replyShape, screenshotShape, sendButtonsShape, sendFileShape, sendPageShape,
 } from "./tool-schemas.js";
+import { buildQuickKeyboard, validateQuickButtons } from "./quick-buttons.js";
 import { renderPageHtml, slugifyPageTitle } from "./page-render.js";
 import { withOneRetry } from "./retry.js";
 import { TelegramApiError, classifyTelegramError } from "./telegram-errors.js";
@@ -457,6 +458,7 @@ const mcp = new McpServer(
       "The sender reads Telegram, not this session — anything you want them to see must go through the reply tool.",
       "Keep messages concise — the user is on their phone. Use standard markdown formatting (bold, code, etc.) — it will be converted automatically.",
       "For reports, tables, or long structured answers, send_page turns markdown into a styled HTML document the user opens in Telegram.",
+      "send_buttons posts a message with buttons that never expire and don't block you: a tap later delivers the button's short command to this topic as a user message (unlike ask_user, which waits for an answer).",
       "",
       "PROGRESS: Call reply before slow operations (Bash commands, web fetches, file writes) and after finding key information. The user cannot see your tool calls — they need running commentary: 'Checking test results...', 'Found the bug on line 42, fixing now...', 'Running tsc — 3 errors to fix...'. Replies edit in-place; frequent short updates don't spam the user.",
       "",
@@ -572,6 +574,29 @@ mcp.registerTool("send_page", {
   }
   const msgId = await sendDocument(`${slugifyPageTitle(filename ?? title)}.html`, html);
   return { content: [{ type: "text", text: `sent page (id: ${msgId})` }] };
+}));
+
+mcp.registerTool("send_buttons", {
+  description:
+    "Post a message with persistent action buttons. Returns immediately; a tap (minutes or days later, even after a new session) " +
+    "delivers that button's `send` text into this topic as if the user had typed it. Each `send` must be a short, self-contained " +
+    "command (max 61 bytes) that makes sense without this conversation, e.g. \"approve PR #12\". Use ask_user instead when you need the answer now.",
+  inputSchema: sendButtonsShape,
+}, async ({ text, buttons }) => runTool("send_buttons", async () => {
+  const invalid = validateQuickButtons(buttons);
+  if (invalid) throw new Error(invalid);
+  if (renderTimer) {
+    clearTimeout(renderTimer);
+    renderTimer = null;
+  }
+  await runSerializedRender(() => delivery.renderActivity({ disable_notification: true }));
+  const msgId = await sendAskPrompt(
+    markdownToTelegramHtml(text),
+    stripMarkdown(text),
+    { reply_markup: { inline_keyboard: buildQuickKeyboard(buttons) } },
+  );
+  delivery.detach();
+  return { content: [{ type: "text", text: `sent buttons (id: ${msgId})` }] };
 }));
 
 mcp.registerTool("screenshot", {

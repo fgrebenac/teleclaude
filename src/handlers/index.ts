@@ -27,6 +27,7 @@ import { registerScheduleCommands, handleScheduleCallback, handleDigestCallback 
 import { handleContinueCallback } from "./continue.js";
 import { postToTopic } from "../channel-post.js";
 import { diffCwdFor } from "../git-diff.js";
+import { markQuickTapped, parseQuickButton, QUICK_USED } from "../quick-buttons.js";
 
 export function registerHandlers(bot: Bot, processManager: ProcessManager, configDir?: string): void {
   registerCommands(bot, processManager, configDir);
@@ -74,6 +75,35 @@ export function registerHandlers(bot: Bot, processManager: ProcessManager, confi
       }
       // verb === "diff"
       await sendDiffReport(bot, review.chatId, review.topicId, project.name, diffCwdFor(review.chatId, review.topicId, project.path));
+      return;
+    }
+
+    if (data === QUICK_USED) {
+      await ctx.answerCallbackQuery({ text: "Already sent" });
+      return;
+    }
+
+    const quick = parseQuickButton(data);
+    if (quick !== null) {
+      const msg = ctx.callbackQuery.message;
+      const quickTopic = msg?.message_thread_id;
+      const quickChat = msg?.chat.id;
+      const project = quickTopic && quickChat ? getProject(quickChat, quickTopic, configDir) : undefined;
+      if (!msg || !quickTopic || !quickChat || !project) {
+        await ctx.answerCallbackQuery({ text: "This topic has no project anymore" });
+        return;
+      }
+      await ctx.answerCallbackQuery({ text: "Sent" });
+      const keyboard = msg.reply_markup?.inline_keyboard ?? [];
+      await bot.api.editMessageReplyMarkup(quickChat, msg.message_id, {
+        reply_markup: { inline_keyboard: markQuickTapped(keyboard, data) },
+      }).catch(() => {});
+      await bot.api.sendMessage(quickChat, `🔘 ${quick}`, {
+        message_thread_id: quickTopic,
+        disable_notification: true,
+      }).catch(() => {});
+      const result = await sendToChannel(quickChat, quickTopic, project.path, quick, processManager, bot, configDir);
+      if (!result.ok) log(`[quick-button] delivery failed topic=${quickTopic}: ${result.reason ?? "unknown"}`);
       return;
     }
 

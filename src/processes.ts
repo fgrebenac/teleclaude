@@ -589,7 +589,7 @@ export class ProcessManager {
       // Always auto-approve our own channel tools + safe read-only tools.
       // These are narrow, per-tool rules, so auto mode carries them over — it
       // only drops broad code-execution grants like Bash(*) or Agent rules.
-      "--allowedTools", "mcp__teleclaude-channel__reply", "mcp__teleclaude-channel__send_file", "mcp__teleclaude-channel__screenshot", "mcp__teleclaude-channel__browse", "mcp__teleclaude-channel__ask_user", "mcp__teleclaude-channel__send_page",
+      "--allowedTools", "mcp__teleclaude-channel__reply", "mcp__teleclaude-channel__send_file", "mcp__teleclaude-channel__screenshot", "mcp__teleclaude-channel__browse", "mcp__teleclaude-channel__ask_user", "mcp__teleclaude-channel__send_page", "mcp__teleclaude-channel__send_buttons",
     ];
     if (effort) args.push("--effort", effort);
     // Claude Code names every session itself (e.g. "todo-c6"); -n overrides

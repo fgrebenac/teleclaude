@@ -205,6 +205,7 @@ src/
 ├── elicitation.ts        — decline MCP elicitations that no human can answer (tested)
 ├── screenshot.ts         — Puppeteer browser preview + interaction
 ├── page-render.ts        — markdown → self-contained offline HTML document (send_page tool) (tested)
+├── quick-buttons.ts      — send_buttons: persistent buttons whose tap delivers a short command (carried in callback_data) (tested)
 ├── sessions.ts           — Session listing + usage from JSONL files
 ├── session-state.ts      — Active session persistence per (chat, topic)
 ├── migrate.ts            — One-time state migration to composite (chat:topic) keys

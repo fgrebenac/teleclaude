@@ -5,6 +5,8 @@ import { tmpdir } from "os";
 
 const sendToChannel = vi.fn(async (): Promise<{ ok: boolean; reason?: string }> => ({ ok: true }));
 vi.mock("./handlers/message.js", () => ({ sendToChannel }));
+const updateTopicSession = vi.fn();
+vi.mock("./session-state.js", () => ({ updateTopicSession }));
 
 const {
   loadWebhooks, setWebhook, removeWebhook, getWebhook, newWebhookToken,
@@ -102,7 +104,9 @@ describe("RateLimiter", () => {
 
 describe("parseWebhookBody", () => {
   it("accepts {message} and rejects everything else", () => {
-    expect(parseWebhookBody('{"message":"hi"}')).toEqual({ ok: true, message: "hi" });
+    expect(parseWebhookBody('{"message":"hi"}')).toEqual({ ok: true, message: "hi", fresh: false });
+    expect(parseWebhookBody('{"message":"hi","fresh":true}')).toEqual({ ok: true, message: "hi", fresh: true });
+    expect(parseWebhookBody('{"message":"hi","fresh":"yes"}')).toEqual({ ok: true, message: "hi", fresh: false });
     expect(parseWebhookBody("{}").ok).toBe(false);
     expect(parseWebhookBody('{"message":"  "}').ok).toBe(false);
     expect(parseWebhookBody("not json").ok).toBe(false);
@@ -117,6 +121,7 @@ describe("handleWebhookRequest", () => {
     dir = mkdtempSync(join(tmpdir(), "teleclaude-webhook-req-"));
     saveProjects({ projects: [{ name: "P", path: "/tmp/p", chatId: CHAT, topicId: TOPIC, createdAt: "" }] }, dir);
     sendToChannel.mockClear();
+    updateTopicSession.mockClear();
   });
 
   afterEach(() => {
@@ -145,6 +150,25 @@ describe("handleWebhookRequest", () => {
     await vi.waitFor(() => expect(sendToChannel).toHaveBeenCalled());
     expect(bot.sent.some((s: any) => s.text === "🪝 deploy done")).toBe(true);
     expect(sendToChannel.mock.calls[0].slice(0, 4)).toEqual([CHAT, TOPIC, "/tmp/p", "deploy done"]);
+  });
+
+  it("keeps the session unless fresh is set", async () => {
+    setWebhook(entry("tok-keep"), dir);
+    const pm = { isRunning: vi.fn(() => true), kill: vi.fn() };
+    await handleWebhookRequest(fakeReq({ "x-teleclaude-webhook-token": "tok-keep" }, '{"message":"x"}'), fakeRes(), fakeBot(), pm as any, dir);
+    await vi.waitFor(() => expect(sendToChannel).toHaveBeenCalled());
+    expect(updateTopicSession).not.toHaveBeenCalled();
+    expect(pm.kill).not.toHaveBeenCalled();
+  });
+
+  it("with fresh, drops the session id and kills a running process before delivering", async () => {
+    setWebhook(entry("tok-fresh"), dir);
+    const pm = { isRunning: vi.fn(() => true), kill: vi.fn() };
+    await handleWebhookRequest(fakeReq({ "x-teleclaude-webhook-token": "tok-fresh" }, '{"message":"review","fresh":true}'), fakeRes(), fakeBot(), pm as any, dir);
+    await vi.waitFor(() => expect(sendToChannel).toHaveBeenCalled());
+    expect(updateTopicSession).toHaveBeenCalledWith(CHAT, TOPIC, { sessionId: "", projectPath: "/tmp/p", sessionCwd: undefined });
+    expect(pm.kill).toHaveBeenCalledWith(CHAT, TOPIC);
+    expect(pm.kill.mock.invocationCallOrder[0]).toBeLessThan(sendToChannel.mock.invocationCallOrder[0]);
   });
 
   it("rejects an oversized body with 413", async () => {
