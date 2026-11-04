@@ -27,6 +27,7 @@ import { versionString } from "./version.js";
 import { resolvePermissionMode } from "./permission-mode.js";
 import { postToTopic } from "./channel-post.js";
 import { topicRuntime } from "./topic-runtime.js";
+import { isIdleCompaction } from "./compaction.js";
 import { forwardWithFallback } from "./forward-fallback.js";
 import { isStaleMessage } from "./stale-updates.js";
 import { handleWebhookRequest, CALLBACK_PORT as WEBHOOK_CALLBACK_PORT } from "./webhook.js";
@@ -276,6 +277,12 @@ export async function startDaemon(token: string, configDir?: string): Promise<vo
       }
     }
 
+    // Remember when this process last called back; idle-compaction detection
+    // needs the gap before this request, so keep the previous value.
+    const hookRt = topicRuntime(chatId, topicId);
+    const prevHookAt = hookRt.lastHookAt;
+    hookRt.lastHookAt = Date.now();
+
     if (body.event === "reply") {
       topicRuntime(chatId, topicId).replyCount += 1;
       pm.clearToolUse(chatId, topicId);
@@ -284,11 +291,25 @@ export async function startDaemon(token: string, configDir?: string): Promise<vo
       pm.clearToolUse(chatId, topicId);
       pm.handleCallback(chatId, topicId, "error", { text: body.error_type ?? body.hook_event_name ?? "unknown" });
     } else if (hookEvent === "compact") {
+      // Classify before notifying: an idle-time compaction (Claude Code's
+      // idleCompaction, between turns) must not be announced as "context full".
+      hookRt.compactingIdle = isIdleCompaction({
+        pendingTurnCount: hookRt.pendingTurn.length,
+        lastHookAt: prevHookAt,
+        now: Date.now(),
+      });
+      log(`[compact] topic=${topicId} trigger=${body.trigger ?? "?"} idle=${hookRt.compactingIdle} quietFor=${prevHookAt ? Math.round((Date.now() - prevHookAt) / 1000) + "s" : "?"}`);
       pm.handleCallback(chatId, topicId, "compact");
     } else if (hookEvent === "compacted") {
       pm.handleCallback(chatId, topicId, "compacted");
-      // Re-inject system reminder so Claude retains channel behavior after compaction
-      void postToTopic(pm, chatId, topicId, "", { content: SYSTEM_REMINDER, meta: { sender: "system" } }).catch(() => {});
+      // Re-inject system reminder so Claude retains channel behavior after compaction.
+      // Between turns this injection STARTS a turn of its own, and Claude tends to
+      // answer it in plain text ("still waiting for your answer…"), which the
+      // replies=0 fallback would forward as if it were news. Mark that turn silent.
+      if (hookRt.compactingIdle && hookRt.pendingTurn.length === 0) hookRt.silentTurn = true;
+      // A failed injection starts no turn, so it must not leave the flag behind
+      // to swallow some later, unrelated answer.
+      void postToTopic(pm, chatId, topicId, "", { content: SYSTEM_REMINDER, meta: { sender: "system" } }).catch(() => { hookRt.silentTurn = false; });
     } else if (hookEvent === "done") {
       pm.clearToolUse(chatId, topicId);
       // Bump activity on any completed turn (user OR cron) so cron-driven sessions
@@ -299,13 +320,18 @@ export async function startDaemon(token: string, configDir?: string): Promise<vo
       const doneRt = topicRuntime(chatId, topicId);
       const replyCount = doneRt.replyCount;
       doneRt.replyCount = 0;
+      // Read before handleCallback: the done handler in message.ts resets it.
+      const silentTurn = doneRt.silentTurn;
       pm.handleCallback(chatId, topicId, "done");
       const donePort = pm.getPort(chatId, topicId);
       if (donePort) {
         // If Claude responded with text but never called the reply tool, send it
         // straight to Telegram via /forward — no extra Claude turn involved.
         // Awaited so the /done render below can't interleave with the forward.
-        if (replyCount === 0 && lastMsg) {
+        if (silentTurn) {
+          // The turn our own post-compaction reminder started — nobody asked.
+          if (replyCount === 0 && lastMsg) log(`[done:fallback] topic=${topicId} not forwarding — silent post-compaction turn`);
+        } else if (replyCount === 0 && lastMsg) {
           log(`[done:fallback] topic=${topicId} forwarding last_msg (replies=0)`);
           // /forward first (formatted); on any failure fall back to sending the
           // raw text directly — the answer is in hand here, and a wedged channel

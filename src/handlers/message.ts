@@ -26,6 +26,7 @@ import { showTurnWarning, clearTurnWarning } from "../turn-warnings.js";
 import { topicRuntime, type TopicRuntime, type DeliveryEnvelope } from "../topic-runtime.js";
 import { parseChannelResponseFlags } from "../channel-post.js";
 import { maybeAutoName } from "../auto-name.js";
+import { compactStartNotice, compactDoneNotice } from "../compaction.js";
 
 const INBOX_DIR = "_inbox";
 
@@ -193,6 +194,14 @@ function scheduleStopTyping(rt: TopicRuntime, delayMs: number): void {
   rt.timers.setTimeout("typingStop", () => stopTyping(rt), delayMs);
 }
 
+/** Activity that must not light the typing indicator: an idle-time compaction
+ *  and the silent turn our post-compaction reminder starts. Nobody is waiting
+ *  on either, so "typing…" would suggest an answer that isn't coming. */
+function isQuietActivity(rt: TopicRuntime, event: string): boolean {
+  if ((event === "compact" || event === "compacted") && rt.compactingIdle) return true;
+  return rt.silentTurn && event !== "reply";
+}
+
 export function registerMessageHandlers(
   bot: Bot,
   processManager: ProcessManager,
@@ -217,7 +226,7 @@ export function registerMessageHandlers(
       // uncapped forever.
       rt.typingUnbacked = true;
       scheduleStopTyping(rt, typing.delayMs);
-    } else if (typing.kind === "keep") {
+    } else if (typing.kind === "keep" && !isQuietActivity(rt, event)) {
       // A reply callback confirms a bot message just landed (which cleared
       // the client's typing status); other activity only suggests one may
       // follow, so it stays behind the nudge throttle.
@@ -257,13 +266,18 @@ export function registerMessageHandlers(
     if (event === "done") {
       const last = rt.lastReplyMsg;
       log(`[done] topic=${topicId} replies=${last?.replyCount ?? 0}`);
+      // A turn our own post-compaction reminder started: no user is waiting on
+      // it, so it earns no notify / receipt / review prompt. (The daemon read
+      // the flag before emitting, to skip the /forward fallback.)
+      const silent = rt.silentTurn;
+      rt.silentTurn = false;
       // Both the done-notify and the review prompt ride the SAME debounced slot:
       // the Stop hook fires per internal step (20+/task), and a single "doneDebounce"
       // timer fired 3s after the LAST done (re-set clears intermediates, cancelled if
       // a newer user message arrives) is the one place either should fire per turn.
-      const wantNotify = processManager.isDoneNotify(chatId, topicId) && !!last && last.replyCount > 0;
-      const wantReview = getTopicSession(chatId, topicId)?.reviewOnDone ?? false;
-      const wantReceipt = getTopicSession(chatId, topicId)?.receipts ?? false;
+      const wantNotify = !silent && processManager.isDoneNotify(chatId, topicId) && !!last && last.replyCount > 0;
+      const wantReview = !silent && (getTopicSession(chatId, topicId)?.reviewOnDone ?? false);
+      const wantReceipt = !silent && (getTopicSession(chatId, topicId)?.receipts ?? false);
       const wantPin = getTopicSession(chatId, topicId)?.pinSession ?? true;
       const wantAutoName = loadConfig(configDir).defaults?.autoNameSessions !== false;
       if (wantNotify || wantReview || wantReceipt || wantPin || wantAutoName) {
@@ -471,24 +485,29 @@ export function registerMessageHandlers(
     // - Fires during startup before channel server HTTP is ready (false alarm)
     // - Real failures are caught by replies=0 fallback in daemon.ts
 
-    // Context compaction lifecycle
+    // Context compaction lifecycle. The daemon classified it at PreCompact
+    // (rt.compactingIdle, see compaction.ts): an idle-time compaction is not
+    // "context full", and gets one quiet notice on completion instead of two.
     if (event === "compact") {
       const spawnedAt = processManager.getSpawnedAt(chatId, topicId);
       const sinceSpawn = spawnedAt ? Date.now() - spawnedAt : Infinity;
+      const notice = compactStartNotice(rt.compactingIdle === true);
       if (sinceSpawn < 15_000) {
         log(`[compact] topic=${topicId} suppressed — fired ${sinceSpawn}ms after spawn (likely session resume load)`);
-      } else {
+      } else if (notice) {
         log(`[compact] topic=${topicId} notifying user — context compacting`);
-        await bot.api.sendMessage(chatId, "⚠️ Context full — compacting...", {
+        await bot.api.sendMessage(chatId, notice, {
           message_thread_id: topicId,
           disable_notification: true,
         }).catch(() => {});
+      } else {
+        log(`[compact] topic=${topicId} idle compaction — no start notice`);
       }
     }
 
     if (event === "compacted") {
-      log(`[compacted] topic=${topicId} compaction finished`);
-      await bot.api.sendMessage(chatId, "✅ Context compacted. Earlier details may be summarized.", {
+      log(`[compacted] topic=${topicId} compaction finished (idle=${rt.compactingIdle === true})`);
+      await bot.api.sendMessage(chatId, compactDoneNotice(rt.compactingIdle === true), {
         message_thread_id: topicId,
         disable_notification: true,
       }).catch(() => {});

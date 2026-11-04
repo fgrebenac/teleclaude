@@ -215,4 +215,22 @@ describe("TopicRuntime registry", () => {
     rt.noteDelivered({ id: "f9", content: "dup", sentAt: 99, resent: false }); // dedupe, no push, no shift
     expect(rt.pendingEvictedCount).toBe(0);
   });
+
+  it("a user delivery ends a silent post-compaction turn — its answer is the user's to see", () => {
+    const rt = topicRuntime(CHAT, TOPIC);
+    rt.silentTurn = true;
+    rt.noteDelivered({ id: "u1", content: "hi", sentAt: 1, resent: false });
+    expect(rt.silentTurn).toBe(false);
+  });
+
+  it("dispose resets the idle-compaction state", () => {
+    const rt = topicRuntime(CHAT, TOPIC);
+    rt.silentTurn = true;
+    rt.compactingIdle = true;
+    rt.lastHookAt = 123;
+    rt.dispose();
+    expect(rt.silentTurn).toBe(false);
+    expect(rt.compactingIdle).toBeUndefined();
+    expect(rt.lastHookAt).toBeUndefined();
+  });
 });

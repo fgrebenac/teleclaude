@@ -148,6 +148,16 @@ export class TopicRuntime {
   /** When the last sendChatAction went out — throttles the immediate typing
    *  nudge that follows each bot message (see keepAliveActionFor). */
   lastTypingActionAt?: number;
+  /** Time of the last authenticated hook callback from this process. Feeds
+   *  idle-compaction detection (compaction.ts). */
+  lastHookAt?: number;
+  /** Set at PreCompact: whether the compaction in progress happens while idle.
+   *  PostCompact reads it to pick its wording. */
+  compactingIdle?: boolean;
+  /** The current turn was started by our own post-compaction system reminder,
+   *  not by a user message, so its plain-text answer must not be forwarded.
+   *  Cleared by the next user delivery and by the turn's `done`. */
+  silentTurn = false;
   /** The typing indicator is UNBACKED: no in-flight delivery guarantees a
    *  `done` that will stop it. Set when activity resurrects the indicator
    *  from a full stop AND when a turn's done/forwarded schedules its settle
@@ -206,11 +216,16 @@ export class TopicRuntime {
     this.toolCount = 0;
     this.lastTypingActionAt = undefined;
     this.typingUnbacked = false;
+    this.lastHookAt = undefined;
+    this.compactingIdle = undefined;
+    this.silentTurn = false;
   }
 
   /** Record a delivered chat message as pending for the current turn.
    *  Id-deduped: a retry of an envelope already queued must not double it. */
   noteDelivered(envelope: DeliveryEnvelope): void {
+    // A real message joins the turn: its answer is the user's to see.
+    this.silentTurn = false;
     if (this.pendingTurn.some((e) => e.id === envelope.id)) return;
     this.pendingTurn.push(envelope);
     if (this.pendingTurn.length > PENDING_TURN_MAX) {
