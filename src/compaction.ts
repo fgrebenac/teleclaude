@@ -40,6 +40,6 @@ export function compactStartNotice(idle: boolean): string | null {
 
 export function compactDoneNotice(idle: boolean): string {
   return idle
-    ? "💤 Compacted while idle, to save the conversation before its cache expired. Earlier details are now summarized."
+    ? "💤 Compacted while idle — Claude Code summarizes long sessions before the prompt cache expires. Earlier details are now summarized."
     : "✅ Context compacted. Earlier details may be summarized.";
 }
