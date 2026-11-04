@@ -3,8 +3,8 @@
  *
  * Claude Code (2.1.3xx) compacts a long conversation while the session is idle,
  * shortly before the 1h prompt cache expires (setting `idleCompaction`, default
- * on; it fires at ~90% of the cache TTL after the last turn, only above ~100k
- * tokens). Its hooks are the same PreCompact/PostCompact pair a threshold
+ * on; it fires at ~90% of the cache TTL after the last turn, only above 200k
+ * tokens by default). Its hooks are the same PreCompact/PostCompact pair a threshold
  * compaction fires, and the `trigger` field can't be trusted to separate them:
  * the transcript records an idle compaction as `trigger: "auto"`. What does
  * separate them is turn state, which the daemon already knows: an idle
