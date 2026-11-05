@@ -469,7 +469,7 @@ export function registerMessageHandlers(
       const escButtons = escToken
         ? [[{ text: "⏹ Cancel turn", callback_data: `cancelturn:${topicId}:${escToken.seq}:${escToken.nonce}` }, { text: "🛑 Force stop session", callback_data: `forcestop:${topicId}:${escToken.seq}:${escToken.nonce}` }]]
         : [[{ text: "🛑 Force stop session", callback_data: `forcestop:${topicId}` }]];
-      await showTurnWarning(bot, chatId, topicId, "hard", `🚨 ${text ?? "A tool"} — still running after 5 minutes.`, escButtons);
+      await showTurnWarning(bot, chatId, topicId, "hard", `🚨 ${text ?? "A tool is still running"}.`, escButtons);
     }
 
     // Subagent lifecycle — show in activity

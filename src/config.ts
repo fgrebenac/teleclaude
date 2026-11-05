@@ -40,6 +40,17 @@ export interface Config {
      * `<dir>-<2hex>`. Skipped for sessions that already have a name. Default true.
      */
     autoNameSessions?: boolean;
+    /**
+     * Minutes a single tool may run before the soft "⚠️ … may be stuck" notice.
+     * 0 turns the notice off. Default 2. (tool-watchdog.ts)
+     */
+    toolWarnMinutes?: number;
+    /**
+     * Minutes a single tool may run before the hard "🚨 still running" alert
+     * with Cancel turn / Force stop buttons. 0 turns it off — a tool that
+     * truly hangs then goes unreported. Default 5.
+     */
+    toolAlertMinutes?: number;
   };
 }
 

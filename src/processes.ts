@@ -9,6 +9,7 @@ import { awaitsPromptConfirmation, classifyChannelLine, promptConfirmKeys } from
 import { preTrustWorkspace } from "./claude-trust.js";
 import { sessionTranscriptExists } from "./sessions.js";
 import { loadConfig } from "./config.js";
+import { toolWatchdogTimings, formatDuration } from "./tool-watchdog.js";
 import { DEFAULT_PERMISSION_MODE, permissionModeArgs, type PermissionMode } from "./permission-mode.js";
 import { renameCommandText, RENAME_SUBMIT_DELAY_MS } from "./session-name.js";
 import { sweepPort } from "./port-guard.js";
@@ -296,25 +297,29 @@ export class ProcessManager {
     // "teleclaude-channel" being our server key — see --allowedTools below),
     // not the bare name registered in channel-server.ts.
     if (toolName === "mcp__teleclaude-channel__ask_user") return activity;
-    // Watchdog: warn if tool runs longer than 2 minutes without any new activity
-    mp.toolWatchdog = setTimeout(() => {
-      if (mp.lastToolUse === activity && !mp.exited) {
+    // Watchdog: a soft notice and a hard alert, each timed from tool start and
+    // each optional (config defaults.toolWarnMinutes / toolAlertMinutes, 0 = off).
+    const { warnMs, alertMs } = toolWatchdogTimings(loadConfig(this.configDir).defaults);
+    const detail = input ? `: ${input.slice(0, 80)}` : "";
+    if (warnMs !== null) {
+      mp.toolWatchdog = setTimeout(() => {
+        if (mp.lastToolUse !== activity || mp.exited) return;
         const elapsed = Math.round((Date.now() - activity.startedAt) / 1000);
         log(`[watchdog] topic=${topicId} tool=${toolName} running for ${elapsed}s without new activity${input ? ` cmd=${input.slice(0, 120)}` : ""}`);
         if (!mp.toolWatchdogFired) {
           mp.toolWatchdogFired = true;
-          this.onEvent?.({ chatId: mp.chatId, topicId, event: "tool_stuck", text: `${toolName} has been running for ${elapsed}s${input ? `: ${input.slice(0, 80)}` : ""}` });
+          this.onEvent?.({ chatId: mp.chatId, topicId, event: "tool_stuck", text: `${toolName} has been running for ${elapsed}s${detail}` });
         }
-        // Escalate at 5 min — offer /stop button
-        mp.toolWatchdog2 = setTimeout(() => {
-          if (mp.lastToolUse === activity && !mp.exited) {
-            const elapsed2 = Math.round((Date.now() - activity.startedAt) / 1000);
-            log(`[watchdog] topic=${topicId} tool=${toolName} ESCALATING after ${elapsed2}s`);
-            this.onEvent?.({ chatId: mp.chatId, topicId, event: "tool_escalate", text: `${toolName} has been running for ${elapsed2}s${input ? `: ${input.slice(0, 80)}` : ""}` });
-          }
-        }, 180_000); // 3 more minutes (5 min total)
-      }
-    }, 120_000);
+      }, warnMs);
+    }
+    if (alertMs !== null) {
+      mp.toolWatchdog2 = setTimeout(() => {
+        if (mp.lastToolUse !== activity || mp.exited) return;
+        const elapsed = Math.round((Date.now() - activity.startedAt) / 1000);
+        log(`[watchdog] topic=${topicId} tool=${toolName} ESCALATING after ${elapsed}s`);
+        this.onEvent?.({ chatId: mp.chatId, topicId, event: "tool_escalate", text: `${toolName} — still running after ${formatDuration(alertMs)}${detail}` });
+      }, alertMs);
+    }
     return activity;
   }
 
