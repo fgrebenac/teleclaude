@@ -3,7 +3,8 @@ import { mkdirSync, statSync } from "fs";
 import { randomUUID } from "crypto";
 import { Bot } from "grammy";
 import { getProject, loadProjects, backfillProjectChat, loadConfig, authorizedIds } from "../config.js";
-import { isGeneralTopic, getTopicId } from "../bot.js";
+import { isGeneralTopic, getTopicId, topicKey } from "../bot.js";
+import { TopicQueue } from "../topic-queue.js";
 import { log, logError } from "../log.js";
 
 import { transcribeVoice } from "../transcribe.js";
@@ -29,6 +30,15 @@ import { maybeAutoName } from "../auto-name.js";
 import { compactStartNotice, compactDoneNotice } from "../compaction.js";
 
 const INBOX_DIR = "_inbox";
+
+/**
+ * Media download + delivery runs here, off the sequential update loop — see
+ * topic-queue.ts for the incident that motivated it. Text in a topic with
+ * queued media joins the same chain so ordering holds.
+ */
+const mediaQueue = new TopicQueue((key, err) => {
+  logError(`[media-queue] topic=${key} task failed:`, err);
+});
 
 // All per-conversation state lives on each topic's TopicRuntime (topic-runtime.js),
 // keyed by the composite "chatId:topicId" registry — topic IDs are only unique
@@ -550,7 +560,7 @@ export function registerMessageHandlers(
       return;
     }
 
-    try {
+    void mediaQueue.enqueue(topicKey(chatId, topicId), async () => { try {
       const inboxPath = join(project.path, INBOX_DIR);
       mkdirSync(inboxPath, { recursive: true });
 
@@ -572,7 +582,7 @@ export function registerMessageHandlers(
       await ctx.reply(`⚠️ Couldn't receive your file: ${msg} — please send it again.`, {
         message_thread_id: topicId,
       }).catch(() => {});
-    }
+    } });
   });
 
   bot.on("message:photo", async (ctx) => {
@@ -583,7 +593,7 @@ export function registerMessageHandlers(
     const project = getProject(chatId, topicId, configDir);
     if (!project) { log(`[msg:photo] topic=${topicId} no project found`); return; }
 
-    try {
+    void mediaQueue.enqueue(topicKey(chatId, topicId), async () => { try {
       const inboxPath = join(project.path, INBOX_DIR);
       mkdirSync(inboxPath, { recursive: true });
 
@@ -605,7 +615,7 @@ export function registerMessageHandlers(
       await ctx.reply(`⚠️ Couldn't receive your file: ${msg} — please send it again.`, {
         message_thread_id: topicId,
       }).catch(() => {});
-    }
+    } });
   });
 
   bot.on("message:voice", async (ctx) => {
@@ -618,7 +628,7 @@ export function registerMessageHandlers(
 
     log(`[msg:voice] topic=${topicId} project=${project.name}`);
     const oggPath = `/tmp/teleclaude-voice-${process.pid}-${Date.now()}.ogg`;
-    try {
+    void mediaQueue.enqueue(topicKey(chatId, topicId), async () => { try {
       await downloadFile(bot, ctx.message!.voice!.file_id, oggPath);
       const transcript = await transcribeVoice(oggPath);
       log(`[msg:voice] topic=${topicId} transcribed: ${transcript.slice(0, 80)}`);
@@ -639,7 +649,7 @@ export function registerMessageHandlers(
       }).catch(() => {});
     } finally {
       try { unlinkSync(oggPath); } catch { /* ignore */ }
-    }
+    } });
   });
 
   bot.on("message:text", async (ctx) => {
@@ -724,7 +734,21 @@ export function registerMessageHandlers(
     // Threaded through so a reply to an ask_user "write my own" ForceReply
     // prompt can be matched back to that pending question (see channel-server.ts).
     const replyToMessageId = ctx.message.reply_to_message?.message_id;
-    await sendToChannel(ctx.chat.id, topicId!, project.path, ctx.message.text, processManager, bot, configDir, { replyToMessageId, telegramMessageId: ctx.message.message_id });
+    const chatId = ctx.chat.id;
+    const text = ctx.message.text;
+    const telegramMessageId = ctx.message.message_id;
+    const deliver = async () => {
+      await sendToChannel(chatId, topicId!, project.path, text, processManager, bot, configDir, { replyToMessageId, telegramMessageId });
+    };
+    const key = topicKey(chatId, topicId!);
+    if (mediaQueue.isBusy(key)) {
+      // A file is still downloading in this topic: queue behind it rather than
+      // overtake it — and rather than block every other topic waiting for it.
+      log(`[msg:text] topic=${topicId} queued behind pending media`);
+      void mediaQueue.enqueue(key, deliver);
+      return;
+    }
+    await deliver();
   });
 }
 
