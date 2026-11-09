@@ -24,7 +24,7 @@ describe("getFileWithRetry", () => {
         return Promise.resolve({ file_path: "ok" });
       },
     };
-    const res = await getFileWithRetry(api, "id", 20);
+    const res = await getFileWithRetry(api, "id", { timeoutMs: 20, delaysMs: [0] });
     expect(res.file_path).toBe("ok");
     expect(calls).toBe(2);
   });
@@ -32,15 +32,38 @@ describe("getFileWithRetry", () => {
   it("retries a 504 once, then gives up with the last error", async () => {
     let calls = 0;
     const api = { getFile: async () => { calls++; throw grammyErr(504); } };
-    await expect(getFileWithRetry(api, "id", 20)).rejects.toThrow("504");
+    await expect(getFileWithRetry(api, "id", { timeoutMs: 20, delaysMs: [0] })).rejects.toThrow("504");
     expect(calls).toBe(2);
   });
 
   it("does not retry a 4xx", async () => {
     let calls = 0;
     const api = { getFile: async () => { calls++; throw grammyErr(400); } };
-    await expect(getFileWithRetry(api, "id", 20)).rejects.toThrow("400");
+    await expect(getFileWithRetry(api, "id", { timeoutMs: 20, delaysMs: [0] })).rejects.toThrow("400");
     expect(calls).toBe(1);
+  });
+
+  it("backs off between attempts and notifies on each retry", async () => {
+    let calls = 0;
+    const slept: number[] = [];
+    const retries: number[] = [];
+    const api = { getFile: async () => { calls++; if (calls < 3) throw grammyErr(504); return { file_path: "late" }; } };
+    const res = await getFileWithRetry(api, "id", {
+      timeoutMs: 20,
+      delaysMs: [10, 60, 180],
+      sleep: async (ms) => { slept.push(ms); },
+      onRetry: (attempt) => { retries.push(attempt); },
+    });
+    expect(res.file_path).toBe("late");
+    expect(slept).toEqual([10, 60]);
+    expect(retries).toEqual([1, 2]);
+  });
+
+  it("a throwing onRetry doesn't abort the retries", async () => {
+    let calls = 0;
+    const api = { getFile: async () => { calls++; if (calls < 2) throw grammyErr(504); return { file_path: "ok" }; } };
+    const res = await getFileWithRetry(api, "id", { timeoutMs: 20, delaysMs: [0], onRetry: () => { throw new Error("tg down"); } });
+    expect(res.file_path).toBe("ok");
   });
 
   it("classifies errors", () => {

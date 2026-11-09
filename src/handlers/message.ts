@@ -36,6 +36,17 @@ const INBOX_DIR = "_inbox";
  * topic-queue.ts for the incident that motivated it. Text in a topic with
  * queued media joins the same chain so ordering holds.
  */
+/** One "still trying" notice per download, on its first retry. */
+function slowDownloadNotice(bot: Bot, chatId: number, topicId: number) {
+  return async (attempt: number) => {
+    if (attempt !== 1) return;
+    await bot.api.sendMessage(chatId, "⏳ Telegram is slow handing over this file — retrying for a few minutes.", {
+      message_thread_id: topicId,
+      disable_notification: true,
+    });
+  };
+}
+
 const mediaQueue = new TopicQueue((key, err) => {
   logError(`[media-queue] topic=${key} task failed:`, err);
 });
@@ -569,7 +580,7 @@ export function registerMessageHandlers(
       const fileName = basename(ctx.message!.document!.file_name ?? "uploaded_file") || "uploaded_file";
       const filePath = join(inboxPath, fileName);
       log(`[msg:document] topic=${topicId} file=${fileName} project=${project.name}`);
-      await downloadFile(bot, ctx.message!.document!.file_id, filePath);
+      await downloadFile(bot, ctx.message!.document!.file_id, filePath, slowDownloadNotice(bot, chatId, topicId));
 
       const caption = ctx.message!.caption;
       const prompt = caption
@@ -602,7 +613,7 @@ export function registerMessageHandlers(
       const fileName = `photo_${Date.now()}.jpg`;
       const filePath = join(inboxPath, fileName);
       log(`[msg:photo] topic=${topicId} file=${fileName} project=${project.name}`);
-      await downloadFile(bot, largest.file_id, filePath);
+      await downloadFile(bot, largest.file_id, filePath, slowDownloadNotice(bot, chatId, topicId));
 
       const caption = ctx.message!.caption;
       const prompt = caption
@@ -629,7 +640,7 @@ export function registerMessageHandlers(
     log(`[msg:voice] topic=${topicId} project=${project.name}`);
     const oggPath = `/tmp/teleclaude-voice-${process.pid}-${Date.now()}.ogg`;
     void mediaQueue.enqueue(topicKey(chatId, topicId), async () => { try {
-      await downloadFile(bot, ctx.message!.voice!.file_id, oggPath);
+      await downloadFile(bot, ctx.message!.voice!.file_id, oggPath, slowDownloadNotice(bot, chatId, topicId));
       const transcript = await transcribeVoice(oggPath);
       log(`[msg:voice] topic=${topicId} transcribed: ${transcript.slice(0, 80)}`);
 
