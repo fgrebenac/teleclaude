@@ -1,4 +1,5 @@
-import { mkdirSync, existsSync, chmodSync } from "fs";
+import { mkdirSync, existsSync, chmodSync, statSync, readFileSync } from "fs";
+import { log } from "./log.js";
 import { join } from "path";
 import { homedir } from "os";
 import { writeJsonAtomic, readJsonTolerant } from "./fs-util.js";
@@ -97,52 +98,109 @@ function defaultDir(): string {
 }
 
 // --- In-memory caches ---
+//
+// Keyed by file stat (mtime + size), not "loaded once": both files are meant to
+// be hand-editable, and a forever-cache silently ignored edits — worse, the next
+// saveProjects() wrote the stale copy back over them. Found live 2026-11-09: a
+// project folder renamed Nutrition → Fitness with projects.json updated to
+// match, yet every spawn kept using the old (deleted) path and exited at once.
+// A stat per load is microseconds; config/projects are tiny.
 
-const configCache = new Map<string, Config>();
-const projectsCache = new Map<string, ProjectsFile>();
+interface Cached<T> { value: T; stamp: string }
+const configCache = new Map<string, Cached<Config>>();
+const projectsCache = new Map<string, Cached<ProjectsFile>>();
+
+/**
+ * Re-read after an EXTERNAL change. Unlike readJsonTolerant this never renames
+ * the file: a hand edit saved mid-way (or a torn write) must not turn into an
+ * empty project list that the next save then persists. Undefined = keep the
+ * previous value.
+ */
+function rereadJson(file: string): any | undefined {
+  try {
+    return JSON.parse(readFileSync(file, "utf-8"));
+  } catch (err) {
+    log(`[config] ${file} changed but doesn't parse (${err instanceof Error ? err.message : err}) — keeping the previous version`);
+    return undefined;
+  }
+}
+
+/** "" for a missing file, so creating it later also invalidates. */
+function fileStamp(file: string): string {
+  try {
+    const st = statSync(file);
+    return `${st.mtimeMs}:${st.size}`;
+  } catch {
+    return "";
+  }
+}
 
 export function loadConfig(dir?: string): Config {
   const d = dir ?? defaultDir();
-  const cached = configCache.get(d);
-  if (cached) return cached;
-
   const file = join(d, "config.json");
-  if (!existsSync(file)) {
+  const stamp = fileStamp(file);
+  const cached = configCache.get(d);
+  if (cached && cached.stamp === stamp) return cached.value;
+
+  if (!stamp) {
     const fresh = { ...DEFAULT_CONFIG, defaults: { ...DEFAULT_CONFIG.defaults } };
-    configCache.set(d, fresh);
+    configCache.set(d, { value: fresh, stamp });
     return fresh;
   }
-  const loaded = readJsonTolerant(file, "config") ?? {};
+  const loaded = cached ? rereadJson(file) : (readJsonTolerant(file, "config") ?? {});
+  if (loaded === undefined) {
+    configCache.set(d, { value: cached!.value, stamp });
+    return cached!.value;
+  }
   const config = {
     ...DEFAULT_CONFIG,
     ...loaded,
     defaults: { ...DEFAULT_CONFIG.defaults, ...loaded.defaults },
   };
-  configCache.set(d, config);
+  configCache.set(d, { value: config, stamp: fileStamp(file) });
   return config;
 }
 
 export function saveConfig(config: Config, dir?: string): void {
   const d = dir ?? defaultDir();
   ensureDir(d);
-  writeJsonAtomic(join(d, "config.json"), config);
-  configCache.set(d, config);
+  const file = join(d, "config.json");
+  writeJsonAtomic(file, config);
+  configCache.set(d, { value: config, stamp: fileStamp(file) });
 }
 
 export function loadProjects(dir?: string): ProjectsFile {
   const d = dir ?? defaultDir();
-  const cached = projectsCache.get(d);
-  if (cached) return cached;
-
   const file = join(d, "projects.json");
-  if (!existsSync(file)) {
-    const fresh: ProjectsFile = { projects: [] };
-    projectsCache.set(d, fresh);
-    return fresh;
+  const stamp = fileStamp(file);
+  const cached = projectsCache.get(d);
+  if (cached && cached.stamp === stamp) return cached.value;
+
+  let data: ProjectsFile;
+  if (!stamp && cached) {
+    // Vanished after we had it: keep what we know rather than letting the
+    // next save persist an empty list.
+    log(`[config] ${file} disappeared — keeping the previous project list`);
+    projectsCache.set(d, { value: cached.value, stamp });
+    return cached.value;
+  } else if (!stamp) {
+    data = { projects: [] };
+  } else {
+    const raw = cached ? rereadJson(file) : (readJsonTolerant(file, "config") ?? { projects: [] });
+    if (raw === undefined || (cached && !Array.isArray(raw.projects))) {
+      projectsCache.set(d, { value: cached!.value, stamp });
+      return cached!.value;
+    }
+    data = raw;
+    if (!Array.isArray(data.projects)) data.projects = [];
   }
-  const data = readJsonTolerant(file, "config") ?? { projects: [] };
-  if (!Array.isArray(data.projects)) data.projects = [];
-  projectsCache.set(d, data);
+  projectsCache.set(d, { value: data, stamp: fileStamp(file) });
+  // An external edit (not our own save, which refreshes the stamp) — the
+  // command menu lists project names, so let it resync.
+  if (cached) {
+    log(`[config] projects.json changed on disk — reloaded`);
+    try { projectsChangedHook?.(); } catch { /* listener must not break loading */ }
+  }
   return data;
 }
 
@@ -160,8 +218,9 @@ export function onProjectsChanged(hook: () => void): void {
 export function saveProjects(projects: ProjectsFile, dir?: string): void {
   const d = dir ?? defaultDir();
   ensureDir(d);
-  writeJsonAtomic(join(d, "projects.json"), projects);
-  projectsCache.set(d, projects);
+  const file = join(d, "projects.json");
+  writeJsonAtomic(file, projects);
+  projectsCache.set(d, { value: projects, stamp: fileStamp(file) });
   try { projectsChangedHook?.(); } catch { /* a listener must not break persistence */ }
 }
 

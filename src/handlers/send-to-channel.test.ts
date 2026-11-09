@@ -137,7 +137,7 @@ describe("sendToChannel outcome matrix", () => {
     const bot = fakeBot();
     const { posts } = stubFetch();
 
-    const result = await sendToChannel(CHAT, TOPIC, "/tmp/p", "hello", pm as any, bot as any, dir);
+    const result = await sendToChannel(CHAT, TOPIC, "/tmp", "hello", pm as any, bot as any, dir);
 
     expect(result).toEqual({ ok: true });
     expect(pm.spawn).toHaveBeenCalledOnce();
@@ -156,12 +156,24 @@ describe("sendToChannel outcome matrix", () => {
     expect(body.meta.delivery_id).toBe(rt.pendingTurn[0].id);
   });
 
+  it("missing project folder: no spawn, user told the path to fix", async () => {
+    const pm = fakePm();
+    const bot = fakeBot();
+    stubFetch();
+
+    const result = await sendToChannel(CHAT, TOPIC, join(dir, "renamed-away"), "hello", pm as any, bot as any, dir);
+
+    expect(result).toEqual({ ok: false, reason: "project folder missing" });
+    expect(pm.spawn).not.toHaveBeenCalled();
+    expect(bot.sent.some((t) => t.includes("renamed-away") && t.includes("projects.json"))).toBe(true);
+  });
+
   it("spawn → blocked: not delivered, THIS generation killed, cooldown recorded, user told", async () => {
     const pm = fakePm({ status: "blocked" });
     const bot = fakeBot();
     stubFetch();
 
-    const result = await sendToChannel(CHAT, TOPIC, "/tmp/p", "hello", pm as any, bot as any, dir);
+    const result = await sendToChannel(CHAT, TOPIC, "/tmp", "hello", pm as any, bot as any, dir);
 
     expect(result).toEqual({ ok: false, reason: "channels are blocked org-wide" });
     expect(pm.state.killedTokens).toEqual(["gen-1"]);
@@ -175,7 +187,7 @@ describe("sendToChannel outcome matrix", () => {
     stubFetch();
     topicRuntime(CHAT, TOPIC).channelBlockedAt = Date.now();
 
-    const result = await sendToChannel(CHAT, TOPIC, "/tmp/p", "hello", pm as any, bot as any, dir);
+    const result = await sendToChannel(CHAT, TOPIC, "/tmp", "hello", pm as any, bot as any, dir);
 
     expect(result).toEqual({ ok: false, reason: "channels are blocked org-wide" });
     expect(pm.spawn).not.toHaveBeenCalled();
@@ -191,7 +203,7 @@ describe("sendToChannel outcome matrix", () => {
     const bot = fakeBot();
     stubFetch();
 
-    const result = await sendToChannel(CHAT, TOPIC, "/tmp/p", "hello", pm as any, bot as any, dir);
+    const result = await sendToChannel(CHAT, TOPIC, "/tmp", "hello", pm as any, bot as any, dir);
 
     expect(result).toEqual({ ok: false, reason: "the session was restarted mid-delivery" });
     expect(pm.kill).not.toHaveBeenCalled();
@@ -203,7 +215,7 @@ describe("sendToChannel outcome matrix", () => {
     const bot = fakeBot();
     stubFetch();
 
-    const result = await sendToChannel(CHAT, TOPIC, "/tmp/p", "hello", pm as any, bot as any, dir);
+    const result = await sendToChannel(CHAT, TOPIC, "/tmp", "hello", pm as any, bot as any, dir);
 
     expect(result).toEqual({ ok: false, reason: "Claude Code exited during startup" });
     expect(pm.state.killedTokens).toEqual(["gen-1"]);
@@ -216,7 +228,7 @@ describe("sendToChannel outcome matrix", () => {
     const bot = fakeBot();
     stubFetch({ ready: async () => { throw new Error("ECONNREFUSED"); } }); // port never binds
 
-    const promise = sendToChannel(CHAT, TOPIC, "/tmp/p", "hello", pm as any, bot as any, dir);
+    const promise = sendToChannel(CHAT, TOPIC, "/tmp", "hello", pm as any, bot as any, dir);
     await vi.advanceTimersByTimeAsync(130_000); // two full 60s waitForReady windows
     const result = await promise;
 
@@ -231,7 +243,7 @@ describe("sendToChannel outcome matrix", () => {
     const bot = fakeBot();
     stubFetch({ post: async () => { throw new Error("socket hang up"); } });
 
-    const result = await sendToChannel(CHAT, TOPIC, "/tmp/p", "hello", pm as any, bot as any, dir);
+    const result = await sendToChannel(CHAT, TOPIC, "/tmp", "hello", pm as any, bot as any, dir);
 
     expect(result).toEqual({ ok: false, reason: "the channel POST failed" });
     expect(pm.state.killedTokens).toEqual(["gen-1"]);
@@ -248,7 +260,7 @@ describe("sendToChannel outcome matrix", () => {
       },
     });
 
-    const result = await sendToChannel(CHAT, TOPIC, "/tmp/p", "hello", pm as any, bot as any, dir);
+    const result = await sendToChannel(CHAT, TOPIC, "/tmp", "hello", pm as any, bot as any, dir);
 
     expect(result).toEqual({ ok: false, reason: "the channel POST failed" });
     expect(pm.kill).not.toHaveBeenCalled();
@@ -266,7 +278,7 @@ describe("StopFailure auto-resend uses the pending-turn ledger", () => {
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "teleclaude-ledger-"));
     TOPIC += 1;
-    saveProjects({ projects: [{ name: "P", path: "/tmp/p", chatId: CHAT, topicId: TOPIC, createdAt: "" }] }, dir);
+    saveProjects({ projects: [{ name: "P", path: "/tmp", chatId: CHAT, topicId: TOPIC, createdAt: "" }] }, dir);
   });
 
   afterEach(() => {
@@ -283,8 +295,8 @@ describe("StopFailure auto-resend uses the pending-turn ledger", () => {
     registerMessageHandlers(bot as any, pm as any, dir);
 
     // Two messages land in the same turn — both queue.
-    await sendToChannel(CHAT, TOPIC, "/tmp/p", "first", pm as any, bot as any, dir);
-    await sendToChannel(CHAT, TOPIC, "/tmp/p", "second", pm as any, bot as any, dir);
+    await sendToChannel(CHAT, TOPIC, "/tmp", "first", pm as any, bot as any, dir);
+    await sendToChannel(CHAT, TOPIC, "/tmp", "second", pm as any, bot as any, dir);
     expect(posts).toHaveLength(2);
     const firstId = JSON.parse(posts[0]).meta.delivery_id;
     const secondId = JSON.parse(posts[1]).meta.delivery_id;
@@ -321,7 +333,7 @@ describe("StopFailure auto-resend uses the pending-turn ledger", () => {
     const { posts } = stubFetch();
     registerMessageHandlers(bot as any, pm as any, dir);
 
-    await sendToChannel(CHAT, TOPIC, "/tmp/p", "first", pm as any, bot as any, dir);
+    await sendToChannel(CHAT, TOPIC, "/tmp", "first", pm as any, bot as any, dir);
     expect(topicRuntime(CHAT, TOPIC).pendingTurn).toHaveLength(1);
 
     await pm.getHandler()({ chatId: CHAT, topicId: TOPIC, event: "done" } as ProcessEvent);
@@ -343,7 +355,7 @@ describe("StopFailure auto-resend uses the pending-turn ledger", () => {
     const { posts } = stubFetch();
     registerMessageHandlers(bot as any, pm as any, dir);
 
-    await sendToChannel(CHAT, TOPIC, "/tmp/p", "cancel me", pm as any, bot as any, dir);
+    await sendToChannel(CHAT, TOPIC, "/tmp", "cancel me", pm as any, bot as any, dir);
     expect(topicRuntime(CHAT, TOPIC).pendingTurn).toHaveLength(1);
 
     // The interrupted turn ends in StopFailure while the cancel is pending.
@@ -363,7 +375,7 @@ describe("StopFailure auto-resend uses the pending-turn ledger", () => {
     // the cancelled one ("cancel me") must never reappear on the wire.
     bot.sent.length = 0;
     pm.hasCancelPending.mockReturnValue(false);
-    await sendToChannel(CHAT, TOPIC, "/tmp/p", "unrelated later message", pm as any, bot as any, dir);
+    await sendToChannel(CHAT, TOPIC, "/tmp", "unrelated later message", pm as any, bot as any, dir);
     await pm.getHandler()({ chatId: CHAT, topicId: TOPIC, event: "error", text: "server_error" } as ProcessEvent);
 
     expect(bot.sent.some((t) => t.includes("resending your last message."))).toBe(true);

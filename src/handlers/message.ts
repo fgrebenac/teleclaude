@@ -1,5 +1,5 @@
 import { join, basename } from "path";
-import { mkdirSync, statSync } from "fs";
+import { mkdirSync, statSync, existsSync } from "fs";
 import { randomUUID } from "crypto";
 import { Bot } from "grammy";
 import { getProject, loadProjects, backfillProjectChat, loadConfig, authorizedIds } from "../config.js";
@@ -956,6 +956,18 @@ export async function sendToChannel(
     log(`[sendToChannel] topic=${topicId} channels blocked (cooldown) — not spawning`);
     await notifyChannelBlocked(bot, chatId, topicId);
     return { ok: false, reason: "channels are blocked org-wide" };
+  }
+
+  // A renamed/moved project folder makes Claude Code exit the instant it
+  // spawns, which surfaced only as a generic "failed to start". Say what's
+  // actually wrong instead of spawning into a missing cwd.
+  if (!pm.isRunning(chatId, topicId) && !existsSync(projectPath)) {
+    log(`[sendToChannel] topic=${topicId} project folder missing: ${projectPath}`);
+    await bot.api.sendMessage(chatId,
+      `⚠️ This project's folder doesn't exist: ${projectPath}\nIf you renamed or moved it, update its "path" in ~/.teleclaude/projects.json (picked up automatically, no restart needed).`,
+      { message_thread_id: topicId },
+    ).catch(() => {});
+    return { ok: false, reason: "project folder missing" };
   }
 
   // Typing feedback from the moment the message is accepted — NOT only once
