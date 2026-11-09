@@ -13,6 +13,7 @@ import { toolWatchdogTimings, formatDuration } from "./tool-watchdog.js";
 import { DEFAULT_PERMISSION_MODE, permissionModeArgs, type PermissionMode } from "./permission-mode.js";
 import { renameCommandText, RENAME_SUBMIT_DELAY_MS } from "./session-name.js";
 import { sweepPort } from "./port-guard.js";
+import { approvedProjectMcpServers } from "./project-mcp.js";
 import type { LiveViewMode } from "./turn-view.js";
 import * as pty from "node-pty";
 
@@ -530,8 +531,15 @@ export class ProcessManager {
     // a few days, so a long-lived daemon can't rely on the constructor's mkdir.
     mkdirSync(MCP_CONFIG_DIR, { recursive: true, mode: 0o700 });
     const mcpConfigPath = join(MCP_CONFIG_DIR, `topic-${chatId}-${topicId}.json`);
+    // The project's own approved .mcp.json servers ride along — --strict-mcp-config
+    // would otherwise drop them with the global ones (see project-mcp.ts).
+    // Spread first so our channel server can never be shadowed.
+    const projectServers = approvedProjectMcpServers(effectiveCwd, ["teleclaude-channel"]);
+    const projectServerNames = Object.keys(projectServers);
+    if (projectServerNames.length) log(`[process] topic=${topicId} project MCP servers: ${projectServerNames.join(", ")}`);
     writeFileSync(mcpConfigPath, JSON.stringify({
       mcpServers: {
+        ...projectServers,
         "teleclaude-channel": {
           command: this.channelServer.command,
           args: [...this.channelServer.args],
