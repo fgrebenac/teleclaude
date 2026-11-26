@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { renderDiffHtml, DIFF_HTML_MAX_PATCH_BYTES } from "./diff-render.js";
+import { renderDiffHtml, DIFF_HTML_MAX_PATCH_BYTES, DIFF_HTML_AUTO_OPEN_LINES } from "./diff-render.js";
 
 const SAMPLE_PATCH = `diff --git a/foo.txt b/foo.txt
 index 5626abf..f719efd 100644
@@ -27,10 +27,45 @@ describe("renderDiffHtml", () => {
     const doc = html!;
     expect(doc).toContain('<meta name="viewport"');
     expect(doc).toContain("demo-project");
-    expect(doc).toContain("d2h-file-wrapper");
-    // The diff2html CSS bundle was actually loaded and inlined (real dependency,
-    // not the empty-string fallback path) — .d2h-wrapper is one of its rules.
-    expect(doc).toContain(".d2h-wrapper");
+    expect(doc).toContain("1 file · +1 −1");
+    expect(doc).toContain('<details class="file" id="f0" open>');
+    expect(doc).toContain('<a href="#f0" data-t="f0">');
+    expect(doc).toContain('<div class="ln add">');
+    expect(doc).toContain('<div class="ln del">');
+    expect(doc).toContain("Expand all");
+  });
+
+  it("starts big files collapsed unless expandAll is set", () => {
+    const n = DIFF_HTML_AUTO_OPEN_LINES + 1;
+    const big = `diff --git a/big.txt b/big.txt
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/big.txt
+@@ -0,0 +1,${n} @@
+${Array.from({ length: n }, (_, i) => `+line ${i}`).join("\n")}
+`;
+    const collapsed = renderDiffHtml(big, { projectName: "demo", stat: "" })!;
+    expect(collapsed).toContain('<details class="file" id="f0">');
+    expect(collapsed).toContain('<span class="tag new">new</span>');
+    const expanded = renderDiffHtml(big, { projectName: "demo", stat: "", expandAll: true })!;
+    expect(expanded).toContain('<details class="file" id="f0" open>');
+  });
+
+  it("escapes diff content and file names", () => {
+    const patch = `diff --git a/x<i>.html b/x<i>.html
+index 5626abf..f719efd 100644
+--- a/x<i>.html
++++ b/x<i>.html
+@@ -1 +1 @@
+-<b>old</b> & co
++<script>alert(1)</script>
+`;
+    const html = renderDiffHtml(patch, { projectName: "demo", stat: "" })!;
+    expect(html).not.toContain("<script>alert(1)</script>");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).toContain("&amp; co");
+    expect(html).toContain("x&lt;i&gt;.html");
   });
 
   it("never references an external network resource", () => {

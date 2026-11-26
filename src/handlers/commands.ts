@@ -235,7 +235,7 @@ export async function sendDiffImagePreview(
       return;
     }
 
-    const html = renderDiffHtml(result.patch, { projectName, stat: result.stat });
+    const html = renderDiffHtml(result.patch, { projectName, stat: result.stat, expandAll: true });
     if (!html) {
       await bot.api.sendMessage(chatId, "Diff too large to render as images — see the .patch/.html from /diff.", {
         message_thread_id: topicId,
