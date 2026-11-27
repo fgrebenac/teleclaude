@@ -3,9 +3,8 @@ import { basename } from "path";
 import { Bot } from "grammy";
 import {
   registerCommands, pendingProjects, switchModel, switchEffort, switchPermissionMode,
-  switchLiveView, parseLiveViewMode, liveViewLabel, sendDiffReport, sendDiffImagePreview,
+  switchLiveView, parseLiveViewMode, liveViewLabel, sendDiffReport,
 } from "./commands.js";
-import { isDiffImageCallback } from "../diff-image-callback.js";
 import { parseReviewAction } from "../review-prompt.js";
 import { parsePermissionMode, permissionModeHelp, permissionModeLabel, permissionModeShort } from "../permission-mode.js";
 import { registerMessageHandlers, sendToChannel } from "./message.js";
@@ -214,14 +213,9 @@ export function registerHandlers(bot: Bot, processManager: ProcessManager, confi
       return;
     }
 
-    if (isDiffImageCallback(data)) {
-      const chatId = ctx.callbackQuery.message?.chat.id;
-      const cbTopicId = ctx.callbackQuery.message?.message_thread_id;
-      if (!chatId || !cbTopicId) { await ctx.answerCallbackQuery({ text: "Invalid" }); return; }
-      const project = getProject(chatId, cbTopicId, configDir);
-      if (!project) { await ctx.answerCallbackQuery({ text: "Project not found" }); return; }
-      await ctx.answerCallbackQuery({ text: "Rendering…" });
-      await sendDiffImagePreview(bot, chatId, cbTopicId, project.name, diffCwdFor(chatId, cbTopicId, project.path));
+    if (data === "diffimg") {
+      // Retired "🖼 Preview as images" button still sitting on old /diff messages.
+      await ctx.answerCallbackQuery({ text: "Image preview was removed — open the .html from /diff" });
       return;
     }
 

@@ -283,7 +283,7 @@ diacritics stripped, `-` → `_`), and routing accepts either spelling.
 | `/status` | Show session status, model, permissions |
 | `/usage` | Token usage, context window %, session totals |
 | `/screenshot <url>` | Screenshot a URL and send as photo |
-| `/diff` | Uncommitted git changes: stat summary + `.patch` + a self-contained `.html` preview; optional "🖼 Preview as images" button |
+| `/diff` | Uncommitted git changes: stat summary + a self-contained, mobile-friendly `.html` diff page (raw `.patch` only when too large for the page) |
 | `/sessions` | List recent sessions with resume buttons — includes sessions started in a worktree or subfolder, labeled `↳ <path>` |
 | `/resume <id>` | Resume a specific session |
 | `/cancel` | Interrupt just the current turn (Ctrl+C into the session), keeping the session alive |

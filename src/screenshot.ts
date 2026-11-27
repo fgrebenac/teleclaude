@@ -22,8 +22,8 @@ function assertHttpUrl(url: string): void {
 }
 
 /**
- * Shared puppeteer launch — one place for the launch args, so the diff-image
- * renderer (src/render-images.ts) can't drift from what's proven live here.
+ * Shared puppeteer launch — one place for the launch args, used by the
+ * screenshot and browse tools.
  */
 export async function launchBrowser() {
   return puppeteer.launch({

@@ -1,4 +1,4 @@
-import { existsSync, unlinkSync } from "fs";
+import { existsSync } from "fs";
 import { homedir } from "os";
 import { Bot, InputFile } from "grammy";
 import {
@@ -6,7 +6,7 @@ import {
   getProjectByName, getProjectsForChat, findRouteCollision,
 } from "../config.js";
 import { parseNewCommand, parseDeleteCommand, commandArgument } from "../commands.js";
-import { isGeneralTopic, getTopicId, topicKey } from "../bot.js";
+import { isGeneralTopic, getTopicId } from "../bot.js";
 import { escapeHtml } from "../telegram-format.js";
 import { takeScreenshot } from "../screenshot.js";
 import { listProjectSessions, getSessionUsage, getWeeklyUsage, resolveSessionHome } from "../sessions.js";
@@ -37,8 +37,6 @@ import { removeTopicRuntime } from "../topic-runtime.js";
 import { collectGitDiff, formatDiffHeader, diffCwdFor } from "../git-diff.js";
 import { getWebhook, setWebhook, removeWebhook, newWebhookToken, webhookUrl, webhookCurlExample } from "../webhook.js";
 import { renderDiffHtml } from "../diff-render.js";
-import { DIFF_IMAGE_CALLBACK_DATA } from "../diff-image-callback.js";
-import { renderHtmlToImages } from "../render-images.js";
 
 /** Pending mkdir confirmations: chatId -> { name, path } */
 export const pendingProjects = new Map<number, { name: string; path: string }>();
@@ -147,9 +145,11 @@ export async function switchLiveView(
 }
 
 /**
- * Send the project's uncommitted-changes report into its topic: an HTML
- * summary, plus the full patch as a document when there is one. Shared by the
- * /diff command and the turn-end review prompt's "Show diff" button.
+ * Send the project's uncommitted-changes report into its topic: a short stat
+ * summary plus the mobile-first HTML diff page (diff-render.ts). The raw
+ * .patch is attached only when the diff is too large for the HTML page, so a
+ * huge diff still arrives in some form. Shared by the /diff command and the
+ * turn-end review prompt's "Show diff" button.
  */
 export async function sendDiffReport(
   bot: Bot,
@@ -168,21 +168,7 @@ export async function sendDiffReport(
     return;
   }
   const html = renderDiffHtml(result.patch, { projectName, stat: result.stat });
-  await bot.api.sendMessage(chatId, formatDiffHeader(result), {
-    parse_mode: "HTML",
-    message_thread_id: topicId,
-    reply_markup: html
-      ? { inline_keyboard: [[{ text: "🖼 Preview as images", callback_data: DIFF_IMAGE_CALLBACK_DATA }]] }
-      : undefined,
-  });
-
-  if (result.patch) {
-    await bot.api.sendDocument(
-      chatId,
-      new InputFile(Buffer.from(result.patch, "utf8"), `${projectName}-uncommitted.patch`),
-      { message_thread_id: topicId, disable_notification: true },
-    );
-  }
+  await bot.api.sendMessage(chatId, formatDiffHeader(result), { parse_mode: "HTML", message_thread_id: topicId });
 
   if (html) {
     await bot.api.sendDocument(
@@ -191,85 +177,15 @@ export async function sendDiffReport(
       { message_thread_id: topicId, disable_notification: true },
     );
   } else if (result.patch) {
-    await bot.api.sendMessage(
+    await bot.api.sendDocument(
       chatId,
-      "Diff too large for an HTML preview — see the attached .patch.",
-      { message_thread_id: topicId, disable_notification: true },
-    ).catch(() => {});
-  }
-}
-
-/** Per-topic guard: a second "Preview as images" tap while one is already
- *  rendering answers instead of starting a redundant, competing render. */
-const diffImageInFlight = new Set<string>();
-
-/**
- * Handle the "🖼 Preview as images" button: re-collect the diff (state-free —
- * if it changed since /diff was sent, that's fine and honest), render it to
- * paged PNGs, and send them as one media-group album. Never throws — every
- * failure path reports a plain-text message to the topic instead.
- */
-export async function sendDiffImagePreview(
-  bot: Bot,
-  chatId: number,
-  topicId: number,
-  projectName: string,
-  projectPath: string,
-): Promise<void> {
-  const key = topicKey(chatId, topicId);
-  if (diffImageInFlight.has(key)) {
-    await bot.api.sendMessage(chatId, "Already rendering a preview for this topic — hang tight.", {
-      message_thread_id: topicId,
-    }).catch(() => {});
-    return;
-  }
-  diffImageInFlight.add(key);
-
-  const tempFiles: string[] = [];
-  try {
-    const result = await collectGitDiff(projectPath);
-    if (!result.isRepo || !result.hasChanges || !result.patch) {
-      await bot.api.sendMessage(chatId, "Nothing to preview — the working tree has no diff right now.", {
+      new InputFile(Buffer.from(result.patch, "utf8"), `${projectName}-uncommitted.patch`),
+      {
         message_thread_id: topicId,
-      }).catch(() => {});
-      return;
-    }
-
-    const html = renderDiffHtml(result.patch, { projectName, stat: result.stat, expandAll: true });
-    if (!html) {
-      await bot.api.sendMessage(chatId, "Diff too large to render as images — see the .patch/.html from /diff.", {
-        message_thread_id: topicId,
-      }).catch(() => {});
-      return;
-    }
-
-    const paths = await renderHtmlToImages(html);
-    tempFiles.push(...paths);
-    if (paths.length === 0) {
-      await bot.api.sendMessage(chatId, "Nothing rendered — the diff produced no visible pages.", {
-        message_thread_id: topicId,
-      }).catch(() => {});
-      return;
-    }
-
-    const truncated = paths.length >= 10;
-    const media = paths.slice(0, 10).map((p, i) => ({
-      type: "photo" as const,
-      media: new InputFile(p),
-      caption: i === 0
-        ? `${projectName} — diff preview (page 1/${paths.length}${truncated ? ", truncated — full diff in the HTML/patch" : ""})`
-        : undefined,
-    }));
-    await bot.api.sendMediaGroup(chatId, media, { message_thread_id: topicId });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    log(`[diffimg] render failed: ${msg}`);
-    await bot.api.sendMessage(chatId, `Preview failed: ${msg}`, { message_thread_id: topicId }).catch(() => {});
-  } finally {
-    diffImageInFlight.delete(key);
-    for (const p of tempFiles) {
-      try { unlinkSync(p); } catch { /* ignore — best-effort cleanup */ }
-    }
+        disable_notification: true,
+        caption: "Diff too large for the HTML view — raw patch attached.",
+      },
+    );
   }
 }
 

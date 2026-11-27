@@ -5,17 +5,13 @@
  * Icarus-PRs review pages: a "Changes" stat card, a tappable file index,
  * expand/collapse-all, and one collapsible <details> card per file with
  * sticky line numbers. diff2html is used only as a *parser*; the markup is ours.
- *
- * Paired with src/render-images.ts, which feeds this same HTML into puppeteer
- * for the paged-PNG preview — one HTML generator, two delivery shapes. The
- * image path passes `expandAll`, since a screenshot can't open a card.
  */
 import { parse } from "diff2html";
 import type { DiffFile } from "diff2html/lib/types.js";
 import { escapeHtml } from "./telegram-format.js";
 
-/** Above this, Telegram's in-app browser struggles and the .patch/.html split
- *  stops paying for itself — skip the HTML attachment, keep the .patch. */
+/** Above this, Telegram's in-app browser struggles — /diff sends the raw
+ *  .patch instead of the HTML page. */
 export const DIFF_HTML_MAX_PATCH_BYTES = 4 * 1024 * 1024;
 
 /** A file card starts open when it changed at most this many lines. */
@@ -27,9 +23,6 @@ export interface DiffHtmlMeta {
    *  above the file-by-file diff so the page doesn't require scrolling to see
    *  the shape of the change. */
   stat: string;
-  /** Open every file card regardless of size (image preview: puppeteer
-   *  captures what's rendered, and a closed card would show no diff). */
-  expandAll?: boolean;
 }
 
 const esc = (s: unknown): string => escapeHtml(String(s ?? "")).replace(/"/g, "&quot;");
@@ -42,11 +35,11 @@ const fileName = (f: DiffFile): string => (f.isDeleted ? f.oldName : f.newName);
 const counts = (f: DiffFile): string =>
   `<span class="cnt"><b class="p">+${f.addedLines}</b> <b class="m">−${f.deletedLines}</b></span>`;
 
-function renderFile(f: DiffFile, i: number, expandAll: boolean): string {
+function renderFile(f: DiffFile, i: number): string {
   const name = fileName(f);
   const rename = f.isRename ? ` <span class="tag">renamed from ${esc(f.oldName)}</span>` : "";
   const kind = f.isNew ? '<span class="tag new">new</span>' : f.isDeleted ? '<span class="tag del">deleted</span>' : "";
-  const open = expandAll || f.addedLines + f.deletedLines <= DIFF_HTML_AUTO_OPEN_LINES ? " open" : "";
+  const open = f.addedLines + f.deletedLines <= DIFF_HTML_AUTO_OPEN_LINES ? " open" : "";
   let rows = "";
   if (f.isBinary) rows = '<div class="note">Binary file</div>';
   for (const b of f.blocks) {
@@ -160,7 +153,7 @@ export function renderDiffHtml(patch: string, meta: DiffHtmlMeta): string | null
 <section><h2>Changes</h2><div class="mono">${esc(meta.stat || "no changes")}</div></section>
 ${files.length ? `<section class="index"><h2>Files (${files.length})</h2>${index}</section>
 <div class="barwrap"><div class="bar"><button type="button" id="ex">${EXPAND_ICON}Expand all</button><button type="button" id="co">${COLLAPSE_ICON}Collapse all</button></div></div>
-${files.map((f, i) => renderFile(f, i, meta.expandAll === true)).join("\n")}` : "<p>No changes.</p>"}
+${files.map((f, i) => renderFile(f, i)).join("\n")}` : "<p>No changes.</p>"}
 <script>${SCRIPT}</script>
 </body>
 </html>`;

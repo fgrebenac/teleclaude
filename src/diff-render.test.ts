@@ -35,7 +35,7 @@ describe("renderDiffHtml", () => {
     expect(doc).toContain("Expand all");
   });
 
-  it("starts big files collapsed unless expandAll is set", () => {
+  it("starts big files collapsed", () => {
     const n = DIFF_HTML_AUTO_OPEN_LINES + 1;
     const big = `diff --git a/big.txt b/big.txt
 new file mode 100644
@@ -48,8 +48,6 @@ ${Array.from({ length: n }, (_, i) => `+line ${i}`).join("\n")}
     const collapsed = renderDiffHtml(big, { projectName: "demo", stat: "" })!;
     expect(collapsed).toContain('<details class="file" id="f0">');
     expect(collapsed).toContain('<span class="tag new">new</span>');
-    const expanded = renderDiffHtml(big, { projectName: "demo", stat: "", expandAll: true })!;
-    expect(expanded).toContain('<details class="file" id="f0" open>');
   });
 
   it("escapes diff content and file names", () => {
