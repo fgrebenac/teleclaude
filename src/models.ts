@@ -14,10 +14,10 @@ export interface AnthropicModel {
 
 // Fallback list — updated when new models release
 const FALLBACK_MODELS: AnthropicModel[] = [
-  { id: "claude-opus-4-8", display_name: "Claude Opus 4.8", max_input_tokens: 1_000_000 },
-  { id: "claude-sonnet-4-6", display_name: "Claude Sonnet 4.6", max_input_tokens: 1_000_000 },
-  { id: "claude-haiku-4-5-20251001", display_name: "Claude Haiku 4.5", max_input_tokens: 200_000 },
-  { id: "claude-fable-5", display_name: "Claude Fable 5", max_input_tokens: 200_000 },
+  { id: "claude-opus-5-5", display_name: "Claude Opus 5.5", max_input_tokens: 1_000_000 },
+  { id: "claude-sonnet-5-5", display_name: "Claude Sonnet 5.5", max_input_tokens: 1_000_000 },
+  { id: "claude-haiku-5-5", display_name: "Claude Haiku 5.5", max_input_tokens: 200_000 },
+  { id: "claude-fable-5-2", display_name: "Claude Fable 5.2", max_input_tokens: 200_000 },
 ];
 
 // Short aliases the claude CLI accepts
