@@ -55,4 +55,26 @@ describe("approvedProjectMcpServers", () => {
     rmSync(join(dir, ".mcp.json"));
     expect(approvedProjectMcpServers(dir, [], home)).toEqual({});
   });
+  it("includes local-scope servers (claude mcp add) with no .mcp.json and no approval (Trader's ibkr)", () => {
+    rmSync(join(dir, ".mcp.json"));
+    const ibkr = { type: "http", url: "https://api.ibkr.com/v1/api/mcp-public" };
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({
+      mcpServers: { trello: { type: "stdio", command: "npx" } }, // user scope — stays out
+      projects: { [dir]: { mcpServers: { ibkr, "teleclaude-channel": { type: "http", url: "x" } } } },
+    }));
+    expect(approvedProjectMcpServers(dir, ["teleclaude-channel"], home)).toEqual({ ibkr });
+  });
+  it("a local-scope server wins a name clash with an approved .mcp.json one", () => {
+    const local = { type: "http", url: "https://local.example" };
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({
+      projects: { [dir]: { enabledMcpjsonServers: ["a"], mcpServers: { a: local } } },
+    }));
+    expect(approvedProjectMcpServers(dir, [], home)).toEqual({ a: local });
+  });
+  it("does not pick up another project's local-scope servers", () => {
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({
+      projects: { [join(root, "other")]: { mcpServers: { ibkr: { type: "http", url: "u" } } } },
+    }));
+    expect(approvedProjectMcpServers(dir, [], home)).toEqual({});
+  });
 });

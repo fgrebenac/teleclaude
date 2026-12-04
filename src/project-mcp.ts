@@ -74,24 +74,56 @@ export function selectProjectServers(
 }
 
 /**
- * Approved `.mcp.json` servers for `dir` (the spawn cwd). Approval is read from
- * the places Claude Code records it: the project's `.claude/settings.local.json`
- * and `.claude/settings.json`, the user's `~/.claude/settings.json`, and the
- * per-project entry in `~/.claude.json`.
+ * MCP servers for `dir` (the spawn cwd) that Claude Code would load for this
+ * project on its own:
+ *
+ *  - **local scope** — `claude mcp add`'s default, stored in `~/.claude.json`
+ *    under `projects[dir].mcpServers`. Private to the user and added by them
+ *    for exactly this project, so Claude Code loads them with no approval
+ *    step. Strict mode used to drop these too (Trader's `ibkr`, 2026-12-04).
+ *  - **project scope** — the approved servers from `.mcp.json`. Approval is
+ *    read from the places Claude Code records it: the project's
+ *    `.claude/settings.local.json` and `.claude/settings.json`, the user's
+ *    `~/.claude/settings.json`, and the per-project entry in `~/.claude.json`.
+ *
+ * Local wins a name clash, matching Claude Code's local > project precedence.
+ * User-scope (global) servers stay out — keeping them out is what strict mode
+ * is for.
  */
 export function approvedProjectMcpServers(
   dir: string,
   reserved: Iterable<string> = [],
   home: string = homedir(),
 ): Record<string, unknown> {
-  const mcpJson = readJsonObject(join(dir, ".mcp.json"));
-  if (!mcpJson) return {};
-  const approval: McpApproval = { enableAll: false, enabled: new Set(), disabled: new Set() };
-  mergeApproval(approval, readJsonObject(join(dir, ".claude", "settings.local.json")));
-  mergeApproval(approval, readJsonObject(join(dir, ".claude", "settings.json")));
-  mergeApproval(approval, readJsonObject(join(home, ".claude", "settings.json")));
   const claudeJson = readJsonObject(join(home, ".claude.json"));
   const projects = claudeJson?.projects as Record<string, Record<string, unknown>> | undefined;
-  mergeApproval(approval, projects?.[dir]);
-  return selectProjectServers(mcpJson, approval, reserved);
+  const projectEntry = projects?.[dir];
+
+  let fromMcpJson: Record<string, unknown> = {};
+  const mcpJson = readJsonObject(join(dir, ".mcp.json"));
+  if (mcpJson) {
+    const approval: McpApproval = { enableAll: false, enabled: new Set(), disabled: new Set() };
+    mergeApproval(approval, readJsonObject(join(dir, ".claude", "settings.local.json")));
+    mergeApproval(approval, readJsonObject(join(dir, ".claude", "settings.json")));
+    mergeApproval(approval, readJsonObject(join(home, ".claude", "settings.json")));
+    mergeApproval(approval, projectEntry);
+    fromMcpJson = selectProjectServers(mcpJson, approval, reserved);
+  }
+  return { ...fromMcpJson, ...selectLocalServers(projectEntry, reserved) };
+}
+
+/** Local-scope servers from a `~/.claude.json` project entry, minus `reserved`. */
+export function selectLocalServers(
+  projectEntry: Record<string, unknown> | undefined,
+  reserved: Iterable<string> = [],
+): Record<string, unknown> {
+  const servers = projectEntry?.mcpServers;
+  if (!servers || typeof servers !== "object" || Array.isArray(servers)) return {};
+  const skip = new Set(reserved);
+  const out: Record<string, unknown> = {};
+  for (const [name, cfg] of Object.entries(servers as Record<string, unknown>)) {
+    if (skip.has(name) || !cfg || typeof cfg !== "object") continue;
+    out[name] = cfg;
+  }
+  return out;
 }
