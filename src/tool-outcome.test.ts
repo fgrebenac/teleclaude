@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { deriveOutcome } from "./tool-outcome.js";
+import { deriveOutcome, completedAgentId } from "./tool-outcome.js";
 
 describe("deriveOutcome", () => {
   const cases: { name: string; input: unknown; ok: boolean | undefined; errorSnippet?: string }[] = [
@@ -57,6 +57,17 @@ describe("deriveOutcome", () => {
       ok: true,
     },
     {
+      name: "WebFetch HTTP 200 is success, not a nonzero exit code",
+      input: { bytes: 111373, code: 200, codeText: "OK", durationMs: 528, url: "https://example.com" },
+      ok: true,
+    },
+    {
+      name: "WebFetch HTTP 403 is a failure with the status as snippet",
+      input: { bytes: 0, code: 403, codeText: "Forbidden", durationMs: 66, url: "https://example.com" },
+      ok: false,
+      errorSnippet: "403 Forbidden",
+    },
+    {
       name: "empty error string is not a failure signal",
       input: { error: "" },
       ok: true,
@@ -91,5 +102,20 @@ describe("deriveOutcome", () => {
     const result = deriveOutcome({ stdout: "ok" });
     expect(result.ok).toBe(true);
     expect(result.errorSnippet).toBeUndefined();
+  });
+});
+
+describe("completedAgentId", () => {
+  it("returns the id of a foreground agent that completed", () => {
+    expect(completedAgentId({ status: "completed", agentId: "a453dc56b24762a2e", agentType: "web-fetch" })).toBe("a453dc56b24762a2e");
+  });
+  it("ignores a background launch — that agent is still running", () => {
+    expect(completedAgentId({ status: "async_launched", isAsync: true, agentId: "abc" })).toBeUndefined();
+  });
+  it("ignores missing ids and non-object responses", () => {
+    expect(completedAgentId({ status: "completed" })).toBeUndefined();
+    expect(completedAgentId({ status: "completed", agentId: "" })).toBeUndefined();
+    expect(completedAgentId("done")).toBeUndefined();
+    expect(completedAgentId(undefined)).toBeUndefined();
   });
 });

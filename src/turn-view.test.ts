@@ -323,6 +323,22 @@ describe("subagent rows", () => {
     expect(v.render()).not.toContain("— background —");
   });
 
+  it("a hook-less foreground agent sticks in background until stopped by its Agent result (Trader, 2026-12-04)", () => {
+    // No SubagentStart/SubagentStop at all — the row only exists from its tool events.
+    const v = new TurnView();
+    v.toolStarted({ toolName: "WebFetch", fingerprint: "fp", line: "🌐 fetch", agentId: "a453" });
+    v.toolFinished({ toolName: "WebFetch", fingerprint: "fp", agentId: "a453", ok: false, errorSnippet: "403 Forbidden" });
+    v.agentLabel("a453", "Read IBKR FAQ");
+    for (let i = 0; i < 3; i++) v.reset();
+    expect(v.render()).toContain("— background —");
+    expect(v.render()).toContain("❌ 403 Forbidden");
+    // The daemon now posts a stop from the Agent tool's status:"completed" response.
+    v.agentStopped("a453");
+    v.reset();
+    expect(v.render()).not.toContain("— background —");
+    expect(v.render()).not.toContain("403");
+  });
+
   it("never evicts a running agent for a completed one", () => {
     const v = new TurnView();
     for (let i = 0; i < 4; i++) { v.agentStarted(`done${i}`, "t"); v.agentStopped(`done${i}`, "ok"); }

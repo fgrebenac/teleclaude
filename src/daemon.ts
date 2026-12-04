@@ -13,7 +13,7 @@ import { loadProjects, getProject } from "./config.js";
 import { topicKey } from "./bot.js";
 import { migrateToCompositeKeys, migrateBypassBoolean, countLegacyState } from "./migrate.js";
 import { sweepProjectHooks } from "./hooks-config.js";
-import { deriveOutcome, snippet } from "./tool-outcome.js";
+import { deriveOutcome, snippet, completedAgentId } from "./tool-outcome.js";
 import { DenialThrottle, denialKey, denialPreview, formatDenial } from "./permission-denied.js";
 import { elicitationContextNote, elicitationDecline, elicitationSource, formatElicitationNotice } from "./elicitation.js";
 import { SYSTEM_REMINDER } from "./channel-instructions.js";
@@ -417,6 +417,17 @@ export async function startDaemon(token: string, configDir?: string): Promise<vo
           }).catch(() => {});
         }
       }
+        // A foreground agent's PostToolUse means it already finished — close
+        // its row ourselves, since SubagentStop isn't reliably fired for it
+        // (see completedAgentId). A duplicate stop is a no-op in TurnView.
+        const finishedId = completedAgentId(body.tool_response);
+        if (finishedId) {
+          log(`[callback] topic=${topicId} agent completed id=${finishedId}`);
+          void postToTopic(pm, chatId, topicId, "/subagent", {
+            event: "stop",
+            agent_id: finishedId,
+          }).catch(() => {});
+        }
     } else if (hookEvent === "tool_failed") {
       // PostToolUseFailure: a tool that errors emits this INSTEAD of
       // PostToolUse — without decrementing here, the stuck-tool watchdog's
@@ -465,7 +476,7 @@ export async function startDaemon(token: string, configDir?: string): Promise<vo
       // Tell Claude too, so it re-asks through the reply tool instead of retrying.
       void postToTopic(pm, chatId, topicId, "", { content: elicitationContextNote(source), meta: { sender: "system" } }).catch(() => {});
     } else if (hookEvent === "subagent_start") {
-      log(`[callback] topic=${topicId} subagent_start`);
+      log(`[callback] topic=${topicId} subagent_start id=${body.agent_id ?? "?"} type=${body.agent_type ?? "?"}`);
       pm.handleCallback(chatId, topicId, "subagent_start");
       void postToTopic(pm, chatId, topicId, "/subagent", {
         event: "start",
@@ -474,7 +485,7 @@ export async function startDaemon(token: string, configDir?: string): Promise<vo
         last_assistant_message: body.last_assistant_message,
       }).catch(() => {});
     } else if (hookEvent === "subagent_stop") {
-      log(`[callback] topic=${topicId} subagent_stop`);
+      log(`[callback] topic=${topicId} subagent_stop id=${body.agent_id ?? "?"} type=${body.agent_type ?? "?"}`);
       pm.handleCallback(chatId, topicId, "subagent_stop");
       void postToTopic(pm, chatId, topicId, "/subagent", {
         event: "stop",

@@ -40,6 +40,12 @@ export function deriveOutcome(toolResponse: unknown): ToolOutcome {
   }
 
   const r = toolResponse as Record<string, unknown>;
+  // WebFetch's `code` is an HTTP status ({code: 200, codeText: "OK", url}),
+  // not an exit code — read as one, every successful fetch showed "❌ failed".
+  if (typeof r.code === "number" && typeof r.codeText === "string") {
+    if (r.code < 400) return { ok: true, errorSnippet: undefined };
+    return { ok: false, errorSnippet: snippet(`${r.code} ${r.codeText}`.trim()) };
+  }
   const interrupted = r.interrupted === true;
   const isError = r.is_error === true;
   // An empty string is not a failure signal — some tools return `error: ""`
@@ -56,4 +62,20 @@ export function deriveOutcome(toolResponse: unknown): ToolOutcome {
   const stderr = typeof r.stderr === "string" && r.stderr.length > 0 ? r.stderr : undefined;
   const source = stderr ?? errorField;
   return { ok: false, errorSnippet: source !== undefined ? snippet(source) : undefined };
+}
+
+/**
+ * The agent id an `Agent` tool response reports as already FINISHED, if any.
+ * A foreground agent's PostToolUse arrives once it's done (`status:
+ * "completed"`, with `agentId`) — and Claude Code doesn't reliably fire
+ * SubagentStart/SubagentStop for those (observed on 2.1.336: three web-fetch
+ * agents, neither hook), so without this the live view kept their rows
+ * "running" and carried them into the background section of every later
+ * message. A background launch (`status: "async_launched"`) is still running
+ * and is left to SubagentStop.
+ */
+export function completedAgentId(toolResponse: unknown): string | undefined {
+  if (!toolResponse || typeof toolResponse !== "object") return undefined;
+  const r = toolResponse as Record<string, unknown>;
+  return r.status === "completed" && typeof r.agentId === "string" && r.agentId ? r.agentId : undefined;
 }
