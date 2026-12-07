@@ -53,7 +53,7 @@ export const sendButtonsShape = {
   buttons: z.array(z.object({
     label: z.string().min(1).max(40).describe("Button label, e.g. \"✅ Approve\""),
     send: z.string().min(1).describe("Text delivered into this topic as a user message when tapped — a short, self-contained command (max 61 bytes), e.g. \"approve PR #12\""),
-  })).min(1).max(6).describe("1–6 buttons, laid out two per row"),
+  })).min(1).max(6).describe("1–6 buttons. Short labels (≤ ~12 chars) pair up two per row; longer ones get a full row each, so a label is never cut off"),
 };
 
 // --- screenshot / browse ---
